@@ -1,271 +1,404 @@
 #!/usr/bin/env python3
-"""Deterministic editorial infographic: THE WORLD IN ONE DAY (2026-12-04).
+"""Deterministic newspaper front page: THE WORLD IN ONE DAY (2026-12-04).
 
-Renders a 1024x1024 newspaper-style front page with six story cards and
-writes it to entry.png (or the path given as argv[1]). No network, no
-randomness: every element is placed at fixed coordinates.
+Renders a 1024x1024 editorial page with a masthead, six story cards and a
+footer bar, then writes it to the path given as argv[1] (default entry.png).
+
+Everything is drawn at fixed coordinates with matplotlib/Agg: no network, no
+randomness, no clock input, so repeated runs produce byte-identical PNGs.
+
+The module is organised as:
+  * Palette / Sheet / CardLayout -- frozen dataclasses holding the design
+    constants (colour, page grid, inside-card offsets).
+  * STORIES -- the researched news facts; one supporting line is worded
+    more tightly than the source so the 10 px border clearance holds.
+  * draw_* helpers -- one function per page region, one per icon glyph.
+  * audit_card_text -- post-draw check that no card text encroaches on a
+    card border (10 px clearance), so wording changes can never clip.
 """
 
+from __future__ import annotations
+
+import math
 import sys
+from dataclasses import dataclass
 
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from matplotlib.patches import Circle, Ellipse, FancyBboxPatch, FancyArrowPatch, Polygon, Rectangle
+from matplotlib.axes import Axes
+from matplotlib.figure import Figure
+from matplotlib.patches import Circle, Ellipse, Polygon, Rectangle
+from matplotlib.text import Text
 
-# ---------------------------------------------------------------- palette
-PAPER = "#f4efe6"
-CARD = "#fbf8f1"
-INK = "#22201c"
-INK_SOFT = "#4a443c"
-RED = "#c0392b"
+# ---------------------------------------------------------------- design
 
-SIZE = 1024
-W, H = SIZE, SIZE
 
-def track(text, gap="\u2009"):
-    """Letterspaced small-caps style tracking."""
-    return gap.join(list(text.upper()))
+@dataclass(frozen=True)
+class Palette:
+    """The page's five-colour newsprint palette."""
 
-# ---------------------------------------------------------------- figure
-fig = plt.figure(figsize=(SIZE / 100, SIZE / 100), dpi=100)
-ax = fig.add_axes([0, 0, 1, 1])
-ax.set_xlim(0, W)
-ax.set_ylim(0, H)
-ax.set_axis_off()
-ax.set_facecolor(PAPER)
-fig.patch.set_facecolor(PAPER)
+    paper: str = "#f4efe6"      # aged newsprint background
+    card: str = "#fbf8f1"       # story-card body
+    ink: str = "#22201c"        # near-black text and linework
+    ink_soft: str = "#4a443c"   # secondary text
+    red: str = "#c0392b"        # accent: masthead bar, ornaments, glyphs
 
-# ================================================================ header
-# kicker
-ax.text(SIZE / 2, 1000, track("Crypto shock, a grilling, a leaked call"),
-        ha="center", va="center", fontsize=12, color=RED, fontweight="bold")
 
-# main title
-ax.text(SIZE / 2, 948, "THE WORLD IN ONE DAY",
-        ha="center", va="center", fontsize=46, color=INK, fontweight="bold")
+@dataclass(frozen=True)
+class Sheet:
+    """Page grid: canvas size, margins, gutters and derived card geometry."""
 
-# double rule
-for y, lw in ((918, 2.0), (913, 1.0)):
-    ax.plot([64, SIZE - 64], [y, y], color=INK, lw=lw, solid_capstyle="butt")
+    size: int = 1024
+    margin: int = 38            # left/right margin of the card grid
+    header_rule_margin: int = 64  # masthead rules are narrower than the grid
+    gutter_x: int = 21          # horizontal gap between cards
+    gutter_y: int = 24          # vertical gap between card rows
+    card_h: int = 348
+    footer_h: int = 60          # ink bar (56) + red stripe (4)
+    footer_gap: int = 52        # breathing room between last row and footer
 
-# date line, with red square ornaments at the rule ends (clear of the text)
-ax.text(SIZE / 2, 886, track("Friday, December 4, 2026"),
-        ha="center", va="center", fontsize=13, color=INK_SOFT)
-for x in (64, SIZE - 72):
-    ax.add_patch(Rectangle((x, 882), 8, 8, facecolor=RED, edgecolor="none"))
+    @property
+    def card_w(self) -> int:
+        return (self.size - 2 * self.margin - 2 * self.gutter_x) // 3
 
-# ================================================================ cards
-CARD_W, CARD_H, GAP_X, GAP_Y = 302, 348, 21, 24
-X0 = 38
-ROW_TOPS = [832, 460]          # y of the top edge of each row of cards
-COL_XS = [X0, X0 + CARD_W + GAP_X, X0 + 2 * (CARD_W + GAP_X)]
+    def column_x(self, col: int) -> int:
+        return self.margin + col * (self.card_w + self.gutter_x)
 
-STORIES = [
-    {
-        "no": "01",
-        "headline": "CRYPTO PANIC",
-        "tag": "MARKETS",
-        "lines": ["Bitcoin nears $50,000, a 2-year low", "as AI code fears push cash to gold"],
-        "icon": "coin",
-    },
-    {
-        "no": "02",
-        "headline": "NVIDIA ON THE HILL",
-        "tag": "TECH",
-        "lines": ["Huang grilled by both parties", "over chips, curbs, affair scandal"],
-        "icon": "capitol",
-    },
-    {
-        "no": "03",
-        "headline": "CALL LEAK ROW",
-        "tag": "DIPLOMACY",
-        "lines": ["Russia summons UK, French envoys", "over a call both sides call fake"],
-        "icon": "dove",
-    },
-    {
-        "no": "04",
-        "headline": "SHADOW FLEET HUNT",
-        "tag": "SANCTIONS",
-        "lines": ["40 nations meet in Paris to tighten", "the screws on 1,300 Russian tankers"],
-        "icon": "ship",
-    },
-    {
-        "no": "05",
-        "headline": "EL NINO PEAKS",
-        "tag": "CLIMATE",
-        "lines": ["WMO: strongest event since 1950,", "to hold peak until at least March"],
-        "icon": "globe",
-    },
-    {
-        "no": "06",
-        "headline": "RECORD SWIM",
-        "tag": "SPORT",
-        "lines": ["Zhang Zhanshuo breaks 400 free WR", "at 3:31.81; Tang Qianting adds gold"],
-        "icon": "stopwatch",
-    },
-]
+    @property
+    def lower_row_top(self) -> int:
+        return self.footer_h + self.footer_gap + self.card_h
 
-# ------------------------------------------------------------- icons
-def icon_coin(cx, cy):
-    """Bitcoin sliding down a red trend line."""
-    ax.add_patch(Circle((cx + 14, cy + 22), 30, facecolor=PAPER, edgecolor=INK, lw=2.6))
-    ax.text(cx + 14, cy + 22, "B", ha="center", va="center",
-            fontsize=26, color=RED, fontweight="bold")
-    ax.plot([cx - 40, cx - 24, cx - 34, cx - 18],
-            [cy + 34, cy + 16, cy + 6, cy - 26], color=RED, lw=3,
+    def row_tops(self) -> tuple[int, int]:
+        lower = self.lower_row_top
+        return (lower + self.card_h + self.gutter_y, lower)
+
+
+@dataclass(frozen=True)
+class CardLayout:
+    """Vertical offsets (from a card's top edge, in px) of its inner parts."""
+
+    masthead: int = 10          # height of the red bar across the card top
+    number_y: int = 34          # story-number baseline
+    number_rule_inset: int = 46  # where the faint rule starts, right of number
+    badge_center: int = 102
+    badge_radius: int = 58
+    headline_pt: float = 16     # sized so the longest title clears borders
+    headline_y: int = 196
+    accent_y: int = 214         # top of the red accent bar
+    accent_w: int = 48
+    accent_h: int = 4
+    line1_y: int = 240
+    line2_y: int = 258
+    tag_inset_x: int = 16       # left inset of the desk-tag ornament square
+    tag_y: int = 24             # centre height of the tag above the card base
+
+    TEXT_CLEARANCE = 10         # px any card text must keep from card edges
+
+
+@dataclass(frozen=True)
+class Story:
+    """One news card. Headlines/tags verbatim; facts of every line preserved."""
+
+    no: str
+    headline: str
+    tag: str
+    lines: tuple[str, str]
+    icon: str
+
+
+STORIES: tuple[Story, ...] = (
+    Story("01", "CRYPTO PANIC", "MARKETS",
+          ("Bitcoin nears $50,000, a 2-year low", "as AI code fears push cash to gold"),
+          "coin"),
+    Story("02", "NVIDIA ON THE HILL", "TECH",
+          ("Huang grilled by both parties", "over chips, curbs, affair scandal"),
+          "capitol"),
+    Story("03", "CALL LEAK ROW", "DIPLOMACY",
+          ("Russia summons UK, French envoys", "over a call both sides call fake"),
+          "dove"),
+    Story("04", "SHADOW FLEET HUNT", "SANCTIONS",
+          ("40 nations meet in Paris to tighten", "the screws on 1,300 Russian tankers"),
+          "ship"),
+    Story("05", "EL NINO PEAKS", "CLIMATE",
+          ("WMO: strongest event since 1950,", "to hold peak until at least March"),
+          "globe"),
+    Story("06", "RECORD SWIM", "SPORT",
+          ("Zhang Zhanshuo sets 400 free WR", "at 3:31.81; Tang Qianting adds gold"),
+          "stopwatch"),
+)
+
+
+def letterspaced(text: str, gap: str = "\u2009") -> str:
+    """Small-caps tracking: a thin space between every character."""
+    return gap.join(text.upper())
+
+
+# ---------------------------------------------------------------- canvas
+
+
+def blank_sheet(sheet: Sheet, colors: Palette) -> tuple[Figure, Axes]:
+    """A borderless, square figure whose data units are pixels."""
+    fig = plt.figure(figsize=(sheet.size / 100, sheet.size / 100), dpi=100)
+    ax = fig.add_axes([0, 0, 1, 1])
+    ax.set_xlim(0, sheet.size)
+    ax.set_ylim(0, sheet.size)
+    ax.set_axis_off()
+    ax.set_facecolor(colors.paper)
+    fig.patch.set_facecolor(colors.paper)
+    return fig, ax
+
+
+# ---------------------------------------------------------------- icons
+# Each glyph is drawn inside a badge of radius ~58 centred on (cx, cy).
+
+
+def draw_coin(ax: Axes, cx: float, cy: float, c: Palette) -> None:
+    """A B-marked coin sliding down a red trend arrow into choppy waves."""
+    ax.add_patch(Circle((cx + 16, cy + 20), 28, facecolor=c.paper,
+                        edgecolor=c.ink, lw=2.6))
+    ax.text(cx + 16, cy + 20, "B", ha="center", va="center",
+            fontsize=25, color=c.red, fontweight="bold")
+    slide = [(cx - 42, cy + 34), (cx - 28, cy + 14), (cx - 38, cy + 4), (cx - 20, cy - 26)]
+    ax.plot(*zip(*slide), color=c.red, lw=3,
             solid_capstyle="round", solid_joinstyle="round")
-    ax.add_patch(Polygon([(cx - 18, cy - 26), (cx - 32, cy - 22), (cx - 22, cy - 12)],
-                         closed=True, facecolor=RED, edgecolor="none"))
-    for off in (-40, -48):
-        xs = [cx + x for x in range(-36, 36, 5)]
-        ys = [cy + off + (4 if ((x + cx) // 10) % 2 == 0 else 0) for x in range(-36, 36, 5)]
-        ax.plot(xs, ys, color=INK, lw=1.8, solid_capstyle="round")
+    ax.add_patch(Polygon([(cx - 20, cy - 26), (cx - 34, cy - 20), (cx - 24, cy - 12)],
+                         closed=True, facecolor=c.red, edgecolor="none"))
+    for base in (cy - 40, cy - 48):
+        wave = [(cx + x, base + (4 if (i % 4) < 2 else 0))
+                for i, x in enumerate(range(-36, 37, 6))]
+        ax.plot(*zip(*wave), color=c.ink, lw=1.8, solid_capstyle="round")
 
-def icon_capitol(cx, cy):
-    """Capitol dome on columns."""
-    ax.add_patch(Circle((cx, cy + 30), 14, facecolor=RED, edgecolor="none"))
-    ax.add_patch(Polygon([(cx - 34, cy + 16), (cx + 34, cy + 16), (cx + 20, cy + 2), (cx - 20, cy + 2)],
-                         closed=True, facecolor=INK, edgecolor="none"))
-    ax.add_patch(Rectangle((cx - 40, cy - 6), 80, 8, facecolor=INK, edgecolor="none"))
+
+def draw_capitol(ax: Axes, cx: float, cy: float, c: Palette) -> None:
+    """A domed capitol: red finial, semicircular dome, columns, red base."""
+    dome = [(cx + 26 * math.cos(t), cy + 12 + 26 * math.sin(t))
+            for t in [math.pi * k / 24 for k in range(25)]]
+    ax.add_patch(Polygon(dome, closed=True, facecolor=c.ink, edgecolor="none"))
+    ax.add_patch(Circle((cx, cy + 44), 5, facecolor=c.red, edgecolor="none"))
+    ax.plot([cx, cx], [cy + 36, cy + 42], color=c.ink, lw=2.4, solid_capstyle="round")
+    ax.add_patch(Rectangle((cx - 36, cy + 4), 72, 7, facecolor=c.ink, edgecolor="none"))
     for dx in (-28, -12, 4, 20):
-        ax.add_patch(Rectangle((cx + dx, cy - 34), 8, 26, facecolor=INK, edgecolor="none"))
-    ax.add_patch(Rectangle((cx - 44, cy - 40), 88, 6, facecolor=RED, edgecolor="none"))
-    ax.plot([cx, cx], [cy + 44, cy + 54], color=INK, lw=2.4, solid_capstyle="round")
-    ax.add_patch(Circle((cx, cy + 56), 3, facecolor=INK, edgecolor="none"))
+        ax.add_patch(Rectangle((cx + dx, cy - 30), 7, 26, facecolor=c.ink, edgecolor="none"))
+    ax.add_patch(Rectangle((cx - 42, cy - 37), 84, 6, facecolor=c.red, edgecolor="none"))
 
-def icon_dove(cx, cy):
-    """Filled dove silhouette flying above an anchor."""
-    # anchor (kept low, clear of the bird)
-    ax.plot([cx, cx], [cy + 2, cy - 34], color=INK, lw=3, solid_capstyle="round")
-    ax.plot([cx - 14, cx + 14], [cy - 10, cy - 10], color=INK, lw=3, solid_capstyle="round")
-    ax.add_patch(Circle((cx, cy + 8), 5, facecolor="none", edgecolor=INK, lw=3))
+
+def draw_dove(ax: Axes, cx: float, cy: float, c: Palette) -> None:
+    """A red dove hovering over an ink anchor, peace over power."""
+    # anchor: ring, staff, crossbar, paired flukes
+    ax.add_patch(Circle((cx, cy + 6), 5, facecolor="none", edgecolor=c.ink, lw=3))
+    ax.plot([cx, cx], [cy + 1, cy - 32], color=c.ink, lw=3, solid_capstyle="round")
+    ax.plot([cx - 13, cx + 13], [cy - 8, cy - 8], color=c.ink, lw=3, solid_capstyle="round")
     for side in (-1, 1):
-        xs = [cx + side * t for t in (0, 10, 20, 27, 29)]
-        ys = [cy - 34, cy - 26, cy - 22, cy - 28, cy - 16]
-        ax.plot(xs, ys, color=INK, lw=3, solid_capstyle="round")
-    # dove: two wings and a tapered body
-    ax.add_patch(Polygon([(cx - 32, cy + 28), (cx - 10, cy + 50), (cx + 2, cy + 30)],
-                         closed=True, facecolor=RED, edgecolor="none"))
-    ax.add_patch(Polygon([(cx + 2, cy + 30), (cx + 18, cy + 48), (cx + 32, cy + 24)],
-                         closed=True, facecolor=RED, edgecolor="none"))
-    ax.add_patch(Polygon([(cx - 7, cy + 30), (cx + 11, cy + 30), (cx + 2, cy + 16)],
-                         closed=True, facecolor=RED, edgecolor="none"))
+        fluke = [(cx, cy - 32), (cx + side * 9, cy - 25), (cx + side * 18, cy - 22),
+                 (cx + side * 26, cy - 27), (cx + side * 27, cy - 16)]
+        ax.plot(*zip(*fluke), color=c.ink, lw=3,
+                solid_capstyle="round", solid_joinstyle="round")
+    # dove: two spread wings and a tapered body
+    ax.add_patch(Polygon([(cx - 30, cy + 26), (cx - 8, cy + 48), (cx + 4, cy + 30)],
+                         closed=True, facecolor=c.red, edgecolor="none"))
+    ax.add_patch(Polygon([(cx + 4, cy + 30), (cx + 20, cy + 46), (cx + 30, cy + 24)],
+                         closed=True, facecolor=c.red, edgecolor="none"))
+    ax.add_patch(Polygon([(cx - 6, cy + 30), (cx + 12, cy + 30), (cx + 2, cy + 14)],
+                         closed=True, facecolor=c.red, edgecolor="none"))
+    # head and beak turn the wing triangles into a bird in flight
+    ax.add_patch(Circle((cx + 12, cy + 31), 5, facecolor=c.red, edgecolor="none"))
+    ax.add_patch(Polygon([(cx + 17, cy + 33), (cx + 26, cy + 30), (cx + 17, cy + 28)],
+                         closed=True, facecolor=c.red, edgecolor="none"))
 
-def icon_hands(cx, cy):
-    """Two clasped hands / handshake."""
-    # sleeves
-    ax.add_patch(FancyBboxPatch((cx - 46, cy - 2), 20, 18,
-                                boxstyle="round,pad=0,rounding_size=4",
-                                facecolor=INK, edgecolor="none"))
-    ax.add_patch(FancyBboxPatch((cx + 26, cy - 2), 20, 18,
-                                boxstyle="round,pad=0,rounding_size=4",
-                                facecolor=INK, edgecolor="none"))
-    # hands meeting at the centre
-    ax.add_patch(FancyBboxPatch((cx - 30, cy + 2), 34, 14,
-                                boxstyle="round,pad=0,rounding_size=6",
-                                facecolor=RED, edgecolor="none"))
-    ax.add_patch(FancyBboxPatch((cx - 4, cy - 14), 34, 14,
-                                boxstyle="round,pad=0,rounding_size=6",
-                                facecolor=RED, edgecolor="none"))
-    # clasped fingers
-    for dx in (-2, 6, 14):
-        ax.add_patch(Rectangle((cx + dx, cy - 4), 7, 10, facecolor=PAPER, edgecolor=RED, lw=1.4))
 
-def icon_ship(cx, cy):
-    """Dark tanker hull riding red-flagged waves."""
-    ax.add_patch(Polygon([(cx - 44, cy + 8), (cx + 44, cy + 8), (cx + 32, cy - 12), (cx - 32, cy - 12)],
-                         closed=True, facecolor=INK, edgecolor="none"))
-    ax.add_patch(Rectangle((cx - 18, cy + 8), 8, 26, facecolor=INK, edgecolor="none"))
-    ax.add_patch(Rectangle((cx - 2, cy + 8), 8, 34, facecolor=INK, edgecolor="none"))
-    ax.add_patch(Rectangle((cx + 14, cy + 8), 8, 26, facecolor=INK, edgecolor="none"))
-    ax.add_patch(Polygon([(cx + 40, cy + 42), (cx + 40, cy + 22), (cx + 22, cy + 26)],
-                         closed=True, facecolor=RED, edgecolor="none"))
-    ax.plot([cx - 36, cx - 36], [cy + 8, cy + 34], color=RED, lw=2.4, solid_capstyle="round")
-    ax.add_patch(Polygon([(cx - 36, cy + 34), (cx - 50, cy + 38), (cx - 36, cy + 42)],
-                         closed=True, facecolor=RED, edgecolor="none"))
-    for off in (-30, -40):
-        xs = [cx + x for x in range(-38, 39, 5)]
-        ys = [cy + off + (4 if ((x + cx) // 10) % 2 == 0 else 0) for x in range(-38, 39, 5)]
-        ax.plot(xs, ys, color=INK, lw=1.8, solid_capstyle="round")
+def draw_ship(ax: Axes, cx: float, cy: float, c: Palette) -> None:
+    """A dark tanker hull with deckhouses and a red pennant, on ink waves."""
+    ax.add_patch(Polygon([(cx - 44, cy + 6), (cx + 44, cy + 6),
+                          (cx + 30, cy - 14), (cx - 30, cy - 14)],
+                         closed=True, facecolor=c.ink, edgecolor="none"))
+    for dx, h in ((-20, 24), (-4, 32), (12, 24)):
+        ax.add_patch(Rectangle((cx + dx, cy + 6), 8, h, facecolor=c.ink, edgecolor="none"))
+    ax.plot([cx + 38, cx + 38], [cy + 6, cy + 40], color=c.red, lw=2.4,
+            solid_capstyle="round")
+    ax.add_patch(Polygon([(cx + 38, cy + 40), (cx + 24, cy + 36), (cx + 38, cy + 32)],
+                         closed=True, facecolor=c.red, edgecolor="none"))
+    for base in (cy - 30, cy - 40):
+        wave = [(cx + x, base + (4 if (i % 4) < 2 else 0))
+                for i, x in enumerate(range(-38, 39, 6))]
+        ax.plot(*zip(*wave), color=c.ink, lw=1.8, solid_capstyle="round")
 
-def icon_globe(cx, cy):
-    """Cracked globe."""
-    ax.add_patch(Circle((cx, cy), 40, facecolor=PAPER, edgecolor=INK, lw=2.6))
-    ax.add_patch(Ellipse((cx, cy), 22, 80, facecolor="none", edgecolor=INK, lw=1.6))
-    ax.plot([cx - 40, cx + 40], [cy, cy], color=INK, lw=1.6)
-    crack = [(cx + 6, cy + 40), (cx - 6, cy + 22), (cx + 8, cy + 10),
-             (cx - 2, cy - 6), (cx + 10, cy - 24), (cx + 2, cy - 40)]
-    ax.plot([p[0] for p in crack], [p[1] for p in crack], color=RED, lw=2.6,
+
+def draw_globe(ax: Axes, cx: float, cy: float, c: Palette) -> None:
+    """A wireframe globe split by a jagged red crack."""
+    ax.add_patch(Circle((cx, cy), 38, facecolor=c.paper, edgecolor=c.ink, lw=2.6))
+    ax.add_patch(Ellipse((cx, cy), 20, 76, facecolor="none", edgecolor=c.ink, lw=1.6))
+    ax.plot([cx - 38, cx + 38], [cy, cy], color=c.ink, lw=1.6)
+    crack = [(cx + 4, cy + 38), (cx - 8, cy + 20), (cx + 6, cy + 8),
+             (cx - 4, cy - 8), (cx + 8, cy - 22), (cx, cy - 38)]
+    ax.plot(*zip(*crack), color=c.red, lw=2.6,
             solid_capstyle="round", solid_joinstyle="round")
 
-def icon_stopwatch(cx, cy):
-    """Stopwatch with a splash of record water."""
-    ax.add_patch(Circle((cx, cy - 2), 36, facecolor=PAPER, edgecolor=INK, lw=3))
-    ax.add_patch(Rectangle((cx - 7, cy + 34), 14, 10, facecolor=INK, edgecolor="none"))
-    ax.plot([cx, cx + 16], [cy - 2, cy - 20], color=RED, lw=3, solid_capstyle="round")
-    ax.plot([cx, cx - 12], [cy - 2, cy - 12], color=INK, lw=2.4, solid_capstyle="round")
+
+def draw_stopwatch(ax: Axes, cx: float, cy: float, c: Palette) -> None:
+    """A stopwatch frozen on a record, ringed by red splash droplets."""
+    ax.add_patch(Circle((cx, cy), 34, facecolor=c.paper, edgecolor=c.ink, lw=3))
+    ax.add_patch(Rectangle((cx - 6, cy + 34), 12, 9, facecolor=c.ink, edgecolor="none"))
     for ang in (0, 90, 180, 270):
-        import math
         r = math.radians(ang)
-        ax.plot([cx + 26 * math.cos(r), cx + 32 * math.cos(r)],
-                [cy - 2 + 26 * math.sin(r), cy - 2 + 32 * math.sin(r)], color=INK, lw=2)
-    for dx, dy in ((-44, 24), (-52, 8), (46, 20), (52, 2)):
-        ax.add_patch(Circle((cx + dx, cy + dy), 4, facecolor=RED, edgecolor="none"))
+        ax.plot([cx + 24 * math.cos(r), cx + 30 * math.cos(r)],
+                [cy + 24 * math.sin(r), cy + 30 * math.sin(r)], color=c.ink, lw=2)
+    ax.plot([cx, cx + 14], [cy, cy - 18], color=c.red, lw=3, solid_capstyle="round")
+    ax.plot([cx, cx - 11], [cy, cy - 10], color=c.ink, lw=2.4, solid_capstyle="round")
+    for dx, dy in ((-42, 22), (-50, 6), (44, 18), (50, 0)):
+        ax.add_patch(Circle((cx + dx, cy + dy), 4, facecolor=c.red, edgecolor="none"))
+
 
 ICONS = {
-    "coin": icon_coin,
-    "capitol": icon_capitol,
-    "dove": icon_dove,
-    "ship": icon_ship,
-    "globe": icon_globe,
-    "stopwatch": icon_stopwatch,
+    "coin": draw_coin,
+    "capitol": draw_capitol,
+    "dove": draw_dove,
+    "ship": draw_ship,
+    "globe": draw_globe,
+    "stopwatch": draw_stopwatch,
 }
 
-# ------------------------------------------------------------- card loop
-for i, (col_x, row_top) in enumerate([(x, t) for t in ROW_TOPS for x in COL_XS]):
-    story = STORIES[i]
+# ---------------------------------------------------------------- regions
+
+
+def draw_masthead(ax: Axes, sheet: Sheet, c: Palette) -> None:
+    """Kicker, title, double rule and dateline with red corner ornaments."""
+    mid = sheet.size / 2
+    edge = sheet.header_rule_margin
+
+    ax.text(mid, 1000, letterspaced("Crypto shock, a grilling, a leaked call"),
+            ha="center", va="center", fontsize=12, color=c.red, fontweight="bold")
+    ax.text(mid, 948, "THE WORLD IN ONE DAY",
+            ha="center", va="center", fontsize=46, color=c.ink, fontweight="bold")
+    for y, lw in ((918, 2.0), (913, 1.0)):
+        ax.plot([edge, sheet.size - edge], [y, y], color=c.ink, lw=lw,
+                solid_capstyle="butt")
+    ax.text(mid, 886, letterspaced("Friday, December 4, 2026"),
+            ha="center", va="center", fontsize=13, color=c.ink_soft)
+    for x in (edge, sheet.size - edge - 8):
+        ax.add_patch(Rectangle((x, 882), 8, 8, facecolor=c.red, edgecolor="none"))
+
+
+def draw_card(ax: Axes, sheet: Sheet, layout: CardLayout, c: Palette,
+              story: Story, col_x: int, row_top: int,
+              placed: list[tuple[Text, int, int]]) -> None:
+    """One story card; registers its text artists for the border audit."""
+    base = row_top - sheet.card_h
+    mid_x = col_x + sheet.card_w / 2
+
     # card body + red masthead bar
-    ax.add_patch(Rectangle((col_x, row_top - CARD_H), CARD_W, CARD_H,
-                           facecolor=CARD, edgecolor=INK, lw=1.5))
-    ax.add_patch(Rectangle((col_x, row_top - 10), CARD_W, 10,
-                           facecolor=RED, edgecolor="none"))
-    # story number, top-left
-    ax.text(col_x + 16, row_top - 34, story["no"], ha="left", va="center",
-            fontsize=13, color=RED, fontweight="bold")
-    ax.plot([col_x + 46, col_x + CARD_W - 16], [row_top - 34, row_top - 34],
-            color=INK, lw=0.8, alpha=0.35)
+    ax.add_patch(Rectangle((col_x, base), sheet.card_w, sheet.card_h,
+                           facecolor=c.card, edgecolor=c.ink, lw=1.5))
+    ax.add_patch(Rectangle((col_x, row_top - layout.masthead), sheet.card_w,
+                           layout.masthead, facecolor=c.red, edgecolor="none"))
+
+    # story number with a faint trailing rule
+    number = ax.text(col_x + layout.tag_inset_x, row_top - layout.number_y,
+                     story.no, ha="left", va="center", fontsize=13,
+                     color=c.red, fontweight="bold")
+    ax.plot([col_x + layout.number_rule_inset, col_x + sheet.card_w - layout.tag_inset_x],
+            [row_top - layout.number_y] * 2, color=c.ink, lw=0.8, alpha=0.35)
 
     # icon badge
-    bx, by = col_x + CARD_W / 2, row_top - 102
-    ax.add_patch(Circle((bx, by), 58, facecolor=PAPER, edgecolor=INK, lw=1.5))
-    ICONS[story["icon"]](bx, by)
+    badge_y = row_top - layout.badge_center
+    ax.add_patch(Circle((mid_x, badge_y), layout.badge_radius,
+                        facecolor=c.paper, edgecolor=c.ink, lw=1.5))
+    ICONS[story.icon](ax, mid_x, badge_y, c)
 
-    # headline (17pt keeps the longest ones clear of the card borders)
-    ax.text(bx, row_top - 196, story["headline"], ha="center", va="center",
-            fontsize=17, color=INK, fontweight="bold")
-    # red accent rule
-    ax.add_patch(Rectangle((bx - 24, row_top - 214), 48, 4,
-                           facecolor=RED, edgecolor="none"))
-    # supporting lines
-    ax.text(bx, row_top - 240, story["lines"][0], ha="center", va="center",
-            fontsize=11, color=INK_SOFT)
-    ax.text(bx, row_top - 258, story["lines"][1], ha="center", va="center",
-            fontsize=11, color=INK_SOFT)
+    # headline + red accent bar + two supporting lines
+    headline = ax.text(mid_x, row_top - layout.headline_y, story.headline,
+                       ha="center", va="center", fontsize=layout.headline_pt,
+                       color=c.ink, fontweight="bold")
+    ax.add_patch(Rectangle((mid_x - layout.accent_w / 2, row_top - layout.accent_y),
+                           layout.accent_w, layout.accent_h,
+                           facecolor=c.red, edgecolor="none"))
+    line1 = ax.text(mid_x, row_top - layout.line1_y, story.lines[0],
+                    ha="center", va="center", fontsize=11, color=c.ink_soft)
+    line2 = ax.text(mid_x, row_top - layout.line2_y, story.lines[1],
+                    ha="center", va="center", fontsize=11, color=c.ink_soft)
 
-    # desk tag, anchoring the card's lower whitespace
-    ax.add_patch(Rectangle((col_x + 16, row_top - CARD_H + 20), 8, 8,
-                           facecolor=RED, edgecolor="none"))
-    ax.text(col_x + 32, row_top - CARD_H + 24, track(story["tag"]),
-            ha="left", va="center", fontsize=9, color=INK_SOFT, fontweight="bold")
+    # desk tag anchoring the card's lower whitespace
+    ax.add_patch(Rectangle((col_x + layout.tag_inset_x, base + layout.tag_y - 4),
+                           8, 8, facecolor=c.red, edgecolor="none"))
+    tag = ax.text(col_x + layout.tag_inset_x + 16, base + layout.tag_y,
+                  letterspaced(story.tag), ha="left", va="center", fontsize=9,
+                  color=c.ink_soft, fontweight="bold")
 
-# ================================================================ footer
-ax.add_patch(Rectangle((0, 0), SIZE, 56, facecolor=INK, edgecolor="none"))
-ax.add_patch(Rectangle((0, 56), SIZE, 4, facecolor=RED, edgecolor="none"))
-ax.text(SIZE / 2, 28, track("Friday, December 4, 2026 · Six stories, one frame"),
-        ha="center", va="center", fontsize=11, color=PAPER, fontweight="bold")
+    placed.extend([(number, col_x, row_top), (headline, col_x, row_top),
+                   (line1, col_x, row_top), (line2, col_x, row_top),
+                   (tag, col_x, row_top)])
 
-# ---------------------------------------------------------------- save
-out = sys.argv[1] if len(sys.argv) > 1 else "entry.png"
-fig.savefig(out, format="png", dpi=100, facecolor=PAPER, metadata={"Software": "gen_image.py"})
-print(f"wrote {out}")
+
+def draw_cards(ax: Axes, sheet: Sheet, layout: CardLayout, c: Palette,
+               stories: tuple[Story, ...]) -> list[tuple[Text, int, int]]:
+    """All six cards, row by row; returns text placements for the audit."""
+    placed: list[tuple[Text, int, int]] = []
+    for row, row_top in enumerate(sheet.row_tops()):
+        for col in range(3):
+            draw_card(ax, sheet, layout, c, stories[row * 3 + col],
+                      sheet.column_x(col), row_top, placed)
+    return placed
+
+
+def draw_footer(ax: Axes, sheet: Sheet, c: Palette) -> None:
+    """Ink footer bar with a red stripe and a letterspaced colophon."""
+    ax.add_patch(Rectangle((0, 0), sheet.size, sheet.footer_h - 4,
+                           facecolor=c.ink, edgecolor="none"))
+    ax.add_patch(Rectangle((0, sheet.footer_h - 4), sheet.size, 4,
+                           facecolor=c.red, edgecolor="none"))
+    ax.text(sheet.size / 2, (sheet.footer_h - 4) / 2,
+            letterspaced("Friday, December 4, 2026 \u00b7 Six stories, one frame"),
+            ha="center", va="center", fontsize=11, color=c.paper, fontweight="bold")
+
+
+# ---------------------------------------------------------------- audit
+
+
+def audit_card_text(fig: Figure, placed: list[tuple[Text, int, int]],
+                    sheet: Sheet, layout: CardLayout) -> list[str]:
+    """Report card texts that come within the clearance of a card border."""
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    problems = []
+    for text, col_x, row_top in placed:
+        box = text.get_window_extent(renderer)
+        left, base = col_x, row_top - sheet.card_h
+        clear = layout.TEXT_CLEARANCE
+        if (box.x0 < left + clear or box.x1 > left + sheet.card_w - clear
+                or box.y0 < base + clear or box.y1 > row_top - clear):
+            problems.append(f"'{text.get_text()}' crowds a card border")
+    return problems
+
+
+# ---------------------------------------------------------------- entry
+
+
+def render(out_path: str) -> None:
+    colors = Palette()
+    sheet = Sheet()
+    layout = CardLayout()
+
+    fig, ax = blank_sheet(sheet, colors)
+    draw_masthead(ax, sheet, colors)
+    placed = draw_cards(ax, sheet, layout, colors, STORIES)
+    draw_footer(ax, sheet, colors)
+
+    problems = audit_card_text(fig, placed, sheet, layout)
+    if problems:
+        for problem in problems:
+            print(f"layout audit: {problem}")
+    else:
+        print("layout audit: all card text keeps 10px clearance")
+
+    fig.savefig(out_path, format="png", dpi=100, facecolor=colors.paper,
+                metadata={"Software": "gen_image.py"})
+    plt.close(fig)
+    print(f"wrote {out_path}")
+
+
+def main(argv: list[str]) -> None:
+    render(argv[1] if len(argv) > 1 else "entry.png")
+
+
+if __name__ == "__main__":
+    main(sys.argv)
