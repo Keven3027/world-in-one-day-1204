@@ -38,7 +38,7 @@ fig.patch.set_facecolor(PAPER)
 
 # ================================================================ header
 # kicker
-ax.text(SIZE / 2, 1000, track("GLOBAL BRIEFING · SIX STORIES · ONE FRAME"),
+ax.text(SIZE / 2, 1000, track("Crypto shock, a grilling, a leaked call"),
         ha="center", va="center", fontsize=12, color=RED, fontweight="bold")
 
 # main title
@@ -262,7 +262,7 @@ for i, (col_x, row_top) in enumerate([(x, t) for t in ROW_TOPS for x in COL_XS])
 # ================================================================ footer
 ax.add_patch(Rectangle((0, 0), SIZE, 56, facecolor=INK, edgecolor="none"))
 ax.add_patch(Rectangle((0, 56), SIZE, 4, facecolor=RED, edgecolor="none"))
-ax.text(SIZE / 2, 28, track("Reported in one frame · make.fun picture desk"),
+ax.text(SIZE / 2, 28, track("Friday, December 4, 2026 · Six stories, one frame"),
         ha="center", va="center", fontsize=11, color=PAPER, fontweight="bold")
 
 # ---------------------------------------------------------------- save
