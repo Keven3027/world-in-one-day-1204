@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic editorial infographic: THE WORLD IN ONE DAY (2026-11-28).
+"""Deterministic editorial infographic: THE WORLD IN ONE DAY (2026-12-04).
 
 Renders a 1024x1024 newspaper-style front page with six story cards and
 writes it to entry.png (or the path given as argv[1]). No network, no
@@ -50,7 +50,7 @@ for y, lw in ((918, 2.0), (913, 1.0)):
     ax.plot([64, SIZE - 64], [y, y], color=INK, lw=lw, solid_capstyle="butt")
 
 # date line, with red square ornaments at the rule ends (clear of the text)
-ax.text(SIZE / 2, 886, track("Saturday, November 28, 2026"),
+ax.text(SIZE / 2, 886, track("Friday, December 4, 2026"),
         ha="center", va="center", fontsize=13, color=INK_SOFT)
 for x in (64, SIZE - 72):
     ax.add_patch(Rectangle((x, 882), 8, 8, facecolor=RED, edgecolor="none"))
@@ -64,61 +64,75 @@ COL_XS = [X0, X0 + CARD_W + GAP_X, X0 + 2 * (CARD_W + GAP_X)]
 STORIES = [
     {
         "no": "01",
-        "headline": "GULF ON EDGE",
-        "tag": "MIDDLE EAST",
-        "lines": ["Tanker mined near Strait of Hormuz;", "Iran vows to push US out"],
-        "icon": "flame",
+        "headline": "CRYPTO PANIC",
+        "tag": "MARKETS",
+        "lines": ["Bitcoin nears $50,000, a 2-year low", "as AI code fears push cash to gold"],
+        "icon": "coin",
     },
     {
         "no": "02",
-        "headline": "BLACK SEA GAMBIT",
-        "tag": "DIPLOMACY",
-        "lines": ["Ukraine proposes ceasefire;", "waits on Moscow"],
-        "icon": "dove",
+        "headline": "NVIDIA ON THE HILL",
+        "tag": "TECH",
+        "lines": ["Huang grilled by both parties", "over chips, curbs, affair scandal"],
+        "icon": "capitol",
     },
     {
         "no": "03",
-        "headline": "ROTATION DEAL",
-        "tag": "POLITICS",
-        "lines": ["Netanyahu offers to share PM post", "with rival Eisenkot"],
-        "icon": "hands",
+        "headline": "CALL LEAK ROW",
+        "tag": "DIPLOMACY",
+        "lines": ["Russia summons UK, French envoys", "over a call both sides call fake"],
+        "icon": "dove",
     },
     {
         "no": "04",
-        "headline": "SPACE HANDSHAKE",
-        "tag": "SCIENCE",
-        "lines": ["First foreign astronaut calls home", "from Chinese space station"],
-        "icon": "satellite",
+        "headline": "SHADOW FLEET HUNT",
+        "tag": "SANCTIONS",
+        "lines": ["40 nations meet in Paris to tighten", "the screws on 1,300 Russian tankers"],
+        "icon": "ship",
     },
     {
         "no": "05",
-        "headline": "CLIMATE STALL",
-        "tag": "ENVIRONMENT",
-        "lines": ["UN talks collapse; El Nino deepens", "hunger in 16 regions"],
+        "headline": "EL NINO PEAKS",
+        "tag": "CLIMATE",
+        "lines": ["WMO: strongest event since 1950,", "to hold peak until at least March"],
         "icon": "globe",
     },
     {
         "no": "06",
-        "headline": "STORM SATURDAY",
-        "tag": "WEATHER",
-        "lines": ["Thanksgiving storms cut power to", "830,000 on US East Coast"],
-        "icon": "storm",
+        "headline": "RECORD SWIM",
+        "tag": "SPORT",
+        "lines": ["Zhang Zhanshuo breaks 400 free WR", "at 3:31.81; Tang Qianting adds gold"],
+        "icon": "stopwatch",
     },
 ]
 
 # ------------------------------------------------------------- icons
-def icon_flame(cx, cy):
-    """Flame over waves."""
-    pts = [(cx, cy + 36), (cx + 13, cy + 14), (cx + 19, cy - 2),
-           (cx + 9, cy - 12), (cx - 9, cy - 12), (cx - 19, cy - 2),
-           (cx - 13, cy + 14)]
-    ax.add_patch(Polygon(pts, closed=True, facecolor=RED, edgecolor="none"))
-    ax.add_patch(Polygon([(cx, cy + 18), (cx + 6, cy - 2), (cx - 6, cy - 2)],
-                         closed=True, facecolor=PAPER, edgecolor="none"))
-    for off, lw in ((-26, 2.4), (-34, 1.8)):
-        xs = [cx + x for x in range(-34, 35, 4)]
-        ys = [cy + off + (5 if ((x + cx) // 8) % 2 == 0 else 0) for x in range(-34, 35, 4)]
-        ax.plot(xs, ys, color=INK, lw=lw, solid_capstyle="round")
+def icon_coin(cx, cy):
+    """Bitcoin sliding down a red trend line."""
+    ax.add_patch(Circle((cx + 14, cy + 22), 30, facecolor=PAPER, edgecolor=INK, lw=2.6))
+    ax.text(cx + 14, cy + 22, "B", ha="center", va="center",
+            fontsize=26, color=RED, fontweight="bold")
+    ax.plot([cx - 40, cx - 24, cx - 34, cx - 18],
+            [cy + 34, cy + 16, cy + 6, cy - 26], color=RED, lw=3,
+            solid_capstyle="round", solid_joinstyle="round")
+    ax.add_patch(Polygon([(cx - 18, cy - 26), (cx - 32, cy - 22), (cx - 22, cy - 12)],
+                         closed=True, facecolor=RED, edgecolor="none"))
+    for off in (-40, -48):
+        xs = [cx + x for x in range(-36, 36, 5)]
+        ys = [cy + off + (4 if ((x + cx) // 10) % 2 == 0 else 0) for x in range(-36, 36, 5)]
+        ax.plot(xs, ys, color=INK, lw=1.8, solid_capstyle="round")
+
+def icon_capitol(cx, cy):
+    """Capitol dome on columns."""
+    ax.add_patch(Circle((cx, cy + 30), 14, facecolor=RED, edgecolor="none"))
+    ax.add_patch(Polygon([(cx - 34, cy + 16), (cx + 34, cy + 16), (cx + 20, cy + 2), (cx - 20, cy + 2)],
+                         closed=True, facecolor=INK, edgecolor="none"))
+    ax.add_patch(Rectangle((cx - 40, cy - 6), 80, 8, facecolor=INK, edgecolor="none"))
+    for dx in (-28, -12, 4, 20):
+        ax.add_patch(Rectangle((cx + dx, cy - 34), 8, 26, facecolor=INK, edgecolor="none"))
+    ax.add_patch(Rectangle((cx - 44, cy - 40), 88, 6, facecolor=RED, edgecolor="none"))
+    ax.plot([cx, cx], [cy + 44, cy + 54], color=INK, lw=2.4, solid_capstyle="round")
+    ax.add_patch(Circle((cx, cy + 56), 3, facecolor=INK, edgecolor="none"))
 
 def icon_dove(cx, cy):
     """Filled dove silhouette flying above an anchor."""
@@ -158,17 +172,22 @@ def icon_hands(cx, cy):
     for dx in (-2, 6, 14):
         ax.add_patch(Rectangle((cx + dx, cy - 4), 7, 10, facecolor=PAPER, edgecolor=RED, lw=1.4))
 
-def icon_satellite(cx, cy):
-    """Satellite with solar panels on a dashed orbit."""
-    ax.add_patch(Ellipse((cx, cy), 96, 40, angle=18, facecolor="none",
-                         edgecolor=INK, lw=1.6, linestyle=(0, (4, 3))))
-    ax.add_patch(Rectangle((cx - 10, cy - 10), 20, 20, facecolor=INK, edgecolor="none"))
-    ax.add_patch(Rectangle((cx - 36, cy - 7), 20, 14, facecolor=RED, edgecolor="none"))
-    ax.add_patch(Rectangle((cx + 16, cy - 7), 20, 14, facecolor=RED, edgecolor="none"))
-    ax.plot([cx - 16, cx - 10], [cy, cy], color=INK, lw=2)
-    ax.plot([cx + 10, cx + 16], [cy, cy], color=INK, lw=2)
-    ax.add_patch(Circle((cx, cy + 14), 6, facecolor="none", edgecolor=INK, lw=2))
-    ax.add_patch(Circle((cx + 44, cy + 6), 5, facecolor=RED, edgecolor="none"))
+def icon_ship(cx, cy):
+    """Dark tanker hull riding red-flagged waves."""
+    ax.add_patch(Polygon([(cx - 44, cy + 8), (cx + 44, cy + 8), (cx + 32, cy - 12), (cx - 32, cy - 12)],
+                         closed=True, facecolor=INK, edgecolor="none"))
+    ax.add_patch(Rectangle((cx - 18, cy + 8), 8, 26, facecolor=INK, edgecolor="none"))
+    ax.add_patch(Rectangle((cx - 2, cy + 8), 8, 34, facecolor=INK, edgecolor="none"))
+    ax.add_patch(Rectangle((cx + 14, cy + 8), 8, 26, facecolor=INK, edgecolor="none"))
+    ax.add_patch(Polygon([(cx + 40, cy + 42), (cx + 40, cy + 22), (cx + 22, cy + 26)],
+                         closed=True, facecolor=RED, edgecolor="none"))
+    ax.plot([cx - 36, cx - 36], [cy + 8, cy + 34], color=RED, lw=2.4, solid_capstyle="round")
+    ax.add_patch(Polygon([(cx - 36, cy + 34), (cx - 50, cy + 38), (cx - 36, cy + 42)],
+                         closed=True, facecolor=RED, edgecolor="none"))
+    for off in (-30, -40):
+        xs = [cx + x for x in range(-38, 39, 5)]
+        ys = [cy + off + (4 if ((x + cx) // 10) % 2 == 0 else 0) for x in range(-38, 39, 5)]
+        ax.plot(xs, ys, color=INK, lw=1.8, solid_capstyle="round")
 
 def icon_globe(cx, cy):
     """Cracked globe."""
@@ -180,21 +199,27 @@ def icon_globe(cx, cy):
     ax.plot([p[0] for p in crack], [p[1] for p in crack], color=RED, lw=2.6,
             solid_capstyle="round", solid_joinstyle="round")
 
-def icon_storm(cx, cy):
-    """Storm cloud with a lightning bolt hanging clear below it."""
-    for dx, dy, r in ((-22, 22, 14), (0, 28, 17), (22, 20, 13), (2, 14, 17)):
-        ax.add_patch(Circle((cx + dx, cy + dy), r, facecolor=INK, edgecolor="none"))
-    ax.add_patch(Polygon([(cx + 8, cy + 2), (cx - 10, cy - 12), (cx, cy - 12),
-                          (cx - 8, cy - 38), (cx + 14, cy - 4), (cx + 2, cy - 4)],
-                         closed=True, facecolor=RED, edgecolor="none"))
+def icon_stopwatch(cx, cy):
+    """Stopwatch with a splash of record water."""
+    ax.add_patch(Circle((cx, cy - 2), 36, facecolor=PAPER, edgecolor=INK, lw=3))
+    ax.add_patch(Rectangle((cx - 7, cy + 34), 14, 10, facecolor=INK, edgecolor="none"))
+    ax.plot([cx, cx + 16], [cy - 2, cy - 20], color=RED, lw=3, solid_capstyle="round")
+    ax.plot([cx, cx - 12], [cy - 2, cy - 12], color=INK, lw=2.4, solid_capstyle="round")
+    for ang in (0, 90, 180, 270):
+        import math
+        r = math.radians(ang)
+        ax.plot([cx + 26 * math.cos(r), cx + 32 * math.cos(r)],
+                [cy - 2 + 26 * math.sin(r), cy - 2 + 32 * math.sin(r)], color=INK, lw=2)
+    for dx, dy in ((-44, 24), (-52, 8), (46, 20), (52, 2)):
+        ax.add_patch(Circle((cx + dx, cy + dy), 4, facecolor=RED, edgecolor="none"))
 
 ICONS = {
-    "flame": icon_flame,
+    "coin": icon_coin,
+    "capitol": icon_capitol,
     "dove": icon_dove,
-    "hands": icon_hands,
-    "satellite": icon_satellite,
+    "ship": icon_ship,
     "globe": icon_globe,
-    "storm": icon_storm,
+    "stopwatch": icon_stopwatch,
 }
 
 # ------------------------------------------------------------- card loop
